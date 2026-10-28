@@ -61,6 +61,31 @@ in the intended interactive session, and provide bridge authentication through
 the deployment environment. The provider-to-extension connection is
 authenticated and loopback-only.
 
+## On-Demand Workstation Execution (PC 171)
+
+Theo quy định kiến trúc CDT, máy trạm PC 171 **không tự ý khởi động dịch vụ chạy ngầm**. Khi AI Agent cần thao tác mô hình 3D trên SketchUp, Agent sẽ tự khởi động dịch vụ bằng script được cung cấp sẵn:
+
+- **Windows Batch Script (CMD / PowerShell):**
+  ```cmd
+  scripts\start_service.bat [PORT] [TRANSPORT]
+  :: Mặc định: PORT=8814, TRANSPORT=http
+  scripts\start_service.bat 8814 http
+  ```
+
+- **Bash Shell Script (Git Bash / WSL / Remote SSH):**
+  ```bash
+  ./scripts/start_service.sh [PORT] [TRANSPORT]
+  # Chạy HTTP trên cổng 8814:
+  ./scripts/start_service.sh 8814 http
+  ```
+
+Kích hoạt từ xa qua SSH từ AI Agent:
+```bash
+ssh truon@192.168.1.171 "bash /mnt/pc-dev/CDT/CDT-SketchUp/scripts/start_service.sh 8814 http"
+```
+
+*Lưu ý:* Cần đảm bảo phần mềm SketchUp 2024 đang mở trên máy trạm với extension CDT Ruby bridge đang lắng nghe tại cổng `19876`.
+
 ## Use safely
 
 1. Call `help`, `system_status` and `system_capabilities`.
