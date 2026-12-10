@@ -4,7 +4,9 @@ Wing: code | Topic: sketchup_semantic_loop | Updated: 2026-10-07 22:21
 
 from __future__ import annotations
 
+import argparse
 import hmac
+import logging
 import math
 import os
 from collections.abc import Awaitable, Callable
@@ -56,6 +58,8 @@ from .units import (
     validate_coordinate_space,
     validate_public_unit,
 )
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_MCP_HOST = "127.0.0.1"
 DEFAULT_MCP_PORT = 8765
@@ -124,6 +128,7 @@ async def _call_bridge(
     try:
         return await _runtime.call(command, body if params is not None else None)
     except (BridgeResponseLostError, RuntimeUncertainError):
+        logger.warning("bridge response lost command=%s", command)
         if command == "execute_geometry":
             return _error(
                 "unknown_commit",
@@ -136,31 +141,37 @@ async def _call_bridge(
             retryable=False,
         )
     except (BridgeUnavailableError, RuntimeUnavailableError):
+        logger.warning("bridge unavailable command=%s", command)
         return _error(
             "live_bridge_unavailable",
             "SketchUp live bridge is unavailable.",
             retryable=True,
         )
     except (BridgeProtocolError, RuntimeBridgeProtocolError) as exc:
+        logger.warning("bridge protocol error command=%s", command)
         kind = str(exc).partition(":")[0] or "bridge_error"
         return _error(kind, "SketchUp bridge rejected the operation.", retryable=False)
     except RuntimeGenerationMismatchError:
+        logger.warning("runtime generation mismatch command=%s", command)
         return _error(
             "runtime_generation_mismatch",
             "SketchUp runtime generation changed; revalidate runtime identity before continuing.",
             retryable=False,
         )
     except RuntimeAuthError:
+        logger.warning("runtime authentication error command=%s", command)
         return _error(
             "runtime_authentication_error",
             "SketchUp runtime authentication failed.",
             retryable=False,
         )
     except RuntimeOpRefusedError:
+        logger.warning("runtime op refused command=%s", command)
         return _error(
             "runtime_op_refused", "SketchUp runtime refused the operation.", retryable=False
         )
     except RuntimeTransportError:
+        logger.warning("runtime transport error command=%s", command)
         return _error(
             "runtime_error", "SketchUp runtime returned an invalid response.", retryable=False
         )
@@ -2297,30 +2308,78 @@ def create_app() -> Any:
     return app
 
 
-def main() -> None:
+def _parse_main_args(argv: list[str] | None) -> argparse.Namespace:
+    """Parse provider entrypoint arguments.
+
+    Precedence: CLI argument > environment variable > built-in default.
+    ``--transport http`` is accepted as an alias for ``streamable-http``
+    because the shipped start scripts pass ``http``.
+    """
+    default_host = os.environ.get("CDT_SKETCHUP_MCP_HOST", DEFAULT_MCP_HOST).strip()
+    try:
+        default_port = int(os.environ.get("CDT_SKETCHUP_MCP_PORT", str(DEFAULT_MCP_PORT)))
+    except ValueError as exc:
+        raise RuntimeError("CDT_SKETCHUP_MCP_PORT must be an integer") from exc
+    default_transport = os.environ.get("CDT_SKETCHUP_MCP_TRANSPORT", "streamable-http").strip()
+    parser = argparse.ArgumentParser(
+        prog="cdt_sketchup.server",
+        description="Run the local Streamable HTTP provider.",
+    )
+    parser.add_argument(
+        "--transport",
+        default=default_transport,
+        help="stdio, http or streamable-http (default: CDT_SKETCHUP_MCP_TRANSPORT or streamable-http)",
+    )
+    parser.add_argument(
+        "--host",
+        default=default_host,
+        help="bind host (default: CDT_SKETCHUP_MCP_HOST or 127.0.0.1)",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=default_port,
+        help="bind port (default: CDT_SKETCHUP_MCP_PORT or 8765)",
+    )
+    args = parser.parse_args(argv)
+    transport = args.transport.strip().lower()
+    if transport == "http":
+        transport = "streamable-http"
+    if transport not in ("stdio", "streamable-http"):
+        raise ValueError("CDT_SKETCHUP_MCP_TRANSPORT must be stdio or streamable-http")
+    if not (1 <= args.port <= 65535):
+        raise RuntimeError("CDT_SKETCHUP_MCP_PORT must be 1..65535")
+    args.transport = transport
+    return args
+
+
+def main(argv: list[str] | None = None) -> None:
     """Run the local Streamable HTTP provider."""
     import uvicorn
 
-    host = os.environ.get("CDT_SKETCHUP_MCP_HOST", DEFAULT_MCP_HOST).strip()
-    try:
-        port = int(os.environ.get("CDT_SKETCHUP_MCP_PORT", str(DEFAULT_MCP_PORT)))
-    except ValueError as exc:
-        raise RuntimeError("CDT_SKETCHUP_MCP_PORT must be an integer") from exc
-    if not (1 <= port <= 65535):
-        raise RuntimeError("CDT_SKETCHUP_MCP_PORT must be 1..65535")
+    args = _parse_main_args(argv)
+    host = args.host.strip()
+    port = args.port
+    transport = args.transport
+
+    level_name = os.environ.get("CDT_SKETCHUP_LOG_LEVEL", "INFO").strip().upper()
+    logging.basicConfig(
+        level=getattr(logging, level_name, logging.INFO),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    logger.info("starting provider transport=%s host=%s port=%s", transport, host, port)
 
     from .runtime_config import configured_runtime
 
     runtime = configured_runtime()
     if runtime is not None:
         set_runtime(runtime)
-    transport = os.environ.get("CDT_SKETCHUP_MCP_TRANSPORT", "streamable-http").strip()
     try:
         if transport == "stdio":
             mcp.run(transport="stdio")
         elif transport == "streamable-http":
             uvicorn.run(create_app(), host=host, port=port, log_level="info")
-        else:
+        else:  # pragma: no cover - guarded by _parse_main_args
             raise ValueError("CDT_SKETCHUP_MCP_TRANSPORT must be stdio or streamable-http")
     finally:
         if runtime is not None:
