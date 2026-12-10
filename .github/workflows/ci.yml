@@ -49,3 +49,17 @@ jobs:
         with:
           name: release-manifest-${{ matrix.os }}-${{ github.sha }}
           path: dist/release-manifest.json
+
+  ruby-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run standalone Ruby bridge tests
+        run: |
+          ruby tests/test_bridge_max_clients.rb
+          ruby tests/test_mutation_journal.rb
+          ruby tests/test_bridge_retry.rb

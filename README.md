@@ -84,7 +84,7 @@ Kích hoạt từ xa qua SSH từ AI Agent:
 ssh truon@192.168.1.171 "bash /mnt/pc-dev/CDT/CDT-SketchUp/scripts/start_service.sh 8814 http"
 ```
 
-*Lưu ý:* Cần đảm bảo phần mềm SketchUp 2024 đang mở trên máy trạm với extension CDT Ruby bridge đang lắng nghe tại cổng `19876`.
+*Lưu ý:* Cần đảm bảo phần mềm SketchUp 2024 đang mở trên máy trạm với extension CDT Ruby bridge đang lắng nghe tại cổng `9876`.
 
 ## Use safely
 

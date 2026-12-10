@@ -57,3 +57,19 @@ def test_public_markdown_local_links_point_to_files():
             if not (file.parent / target).exists():
                 missing.append((str(file.relative_to(ROOT)), target))
     assert not missing, missing[:20]
+
+
+def test_no_stale_bridge_port_in_docs_and_scripts():
+    """Bridge port is 9876 everywhere public; retired 19876 must not appear."""
+    for relative in ("README.md", "scripts/start_service.sh", "scripts/start_service.bat"):
+        text = (ROOT / relative).read_text(encoding="utf-8")
+        assert "19876" not in text, relative
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "9876" in readme
+    for doc in _public_docs():
+        # CHANGELOG is a historical record: it legitimately names the old
+        # port when documenting the correction.
+        if doc.name == "CHANGELOG.md":
+            continue
+        text = doc.read_text(encoding="utf-8")
+        assert "19876" not in text, str(doc.relative_to(ROOT))

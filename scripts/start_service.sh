@@ -32,7 +32,7 @@ TRANSPORT="${2:-http}"
 echo "[INFO] Python:    ${PYTHON_BIN}"
 echo "[INFO] Transport: ${TRANSPORT}"
 echo "[INFO] Port:      ${PORT}"
-echo "[INFO] Note:       Ensure SketchUp 2024 is running with Ruby extension (port 19876)."
+echo "[INFO] Note:       Ensure SketchUp 2024 is running with Ruby extension (port 9876)."
 echo "------------------------------------------------------------"
 echo "Starting CDT-SketchUp service on PC 171..."
 

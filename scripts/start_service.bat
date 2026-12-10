@@ -35,7 +35,7 @@ if "%TRANSPORT%"=="" set "TRANSPORT=http"
 echo [INFO] Python:     %PYTHON_EXE%
 echo [INFO] Transport:  %TRANSPORT%
 echo [INFO] Port:       %PORT%
-echo [INFO] Note:       Ensure SketchUp 2024 is running with CDT Ruby bridge extension enabled (port 19876).
+echo [INFO] Note:       Ensure SketchUp 2024 is running with CDT Ruby bridge extension enabled (port 9876).
 echo ------------------------------------------------------------
 echo Starting CDT-SketchUp service...
 
