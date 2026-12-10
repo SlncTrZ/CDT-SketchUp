@@ -1,6 +1,6 @@
 # Changelog — CDT-SketchUp
 
-## [Unreleased]
+## [0.1.3] — 2026-12-10
 
 - TDQS: every served tool description now states its side effects (`Side-effects:` line) and carries `ToolAnnotations(read_only_hint=...)` from the capability registry (20 read-only / 48 mutating); no safety decisions changed — the registry values were already correct.
 - `help` and `system_capabilities` accept an optional `tool_filter` (case-insensitive substring on tool names) for discovery; the capability fingerprint still describes the full static contract.
@@ -27,6 +27,8 @@
   and workstation agent are loopback-only, unconditionally.
 - Deprecated tools: the 13 deprecated compatibility tools remain callable in
   0.1.x and are scheduled for removal in 0.2.0; use their `replacement` tools.
+
+- Release 0.1.3: version bumped in `pyproject.toml`, `contract.py` (provider + extension), the Ruby extension, the RBZ default output and CI artifact name, README and release/operations docs. The managed `.227` service still runs the `v.0.1.2` build; deployment is separate from this source release.
 
 ## [0.1.2] — 2026-10-23
 

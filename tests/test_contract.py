@@ -30,10 +30,10 @@ from cdt_sketchup.contract import (
 class ContractTests(unittest.TestCase):
     def test_provider_identity_is_stable(self) -> None:
         self.assertEqual(PROVIDER_ID, "cdt_sketchup")
-        self.assertEqual(PROVIDER_VERSION, "0.1.2")
+        self.assertEqual(PROVIDER_VERSION, "0.1.3")
         self.assertEqual(CONTRACT_VERSION, "0.31")
         self.assertEqual(COMMON_CONTRACT_VERSION, "0.1")
-        self.assertEqual(SKETCHUP_EXTENSION_VERSION, "0.1.2")
+        self.assertEqual(SKETCHUP_EXTENSION_VERSION, "0.1.3")
 
     def test_help_claims_only_implemented_baseline_surface(self) -> None:
         payload = build_help()
