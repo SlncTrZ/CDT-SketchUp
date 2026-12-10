@@ -115,6 +115,16 @@ class DoctorTests(unittest.TestCase):
                 module.build(windows)
             self.assertEqual(doctor.file_sha256(linux), doctor.file_sha256(windows))
 
+    def test_mcp_port_honors_env_override(self) -> None:
+        with unittest.mock.patch.dict(os.environ, {"CDT_SKETCHUP_MCP_PORT": "8814"}):
+            importlib.reload(doctor)
+            try:
+                self.assertEqual(doctor.MCP_PORT, 8814)
+            finally:
+                os.environ.pop("CDT_SKETCHUP_MCP_PORT", None)
+                importlib.reload(doctor)
+        self.assertEqual(doctor.MCP_PORT, 8765)
+
     def test_doctor_offline_reports_structured_checks(self) -> None:
         checks, _code = doctor.run_doctor(live=False)
         names = [check.name for check in checks]

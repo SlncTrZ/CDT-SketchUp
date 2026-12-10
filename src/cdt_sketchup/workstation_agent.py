@@ -62,14 +62,13 @@ class WorkstationAgentConfig:
     host: str = "127.0.0.1"
     port: int = 0
     auth_token: str = ""
-    allow_remote_bind: bool = False
     max_request_bytes: int = MAX_REQUEST_BYTES
 
     def __post_init__(self) -> None:
         if not str(self.auth_token or "").strip():
             raise ValueError("WorkstationSketchUpRuntimeAgent requires a non-empty auth_token")
-        if self.host.lower() not in _LOOPBACK_HOSTS and not self.allow_remote_bind:
-            raise ValueError(f"refusing non-loopback agent bind {self.host!r} without allow_remote_bind")
+        if self.host.lower() not in _LOOPBACK_HOSTS:
+            raise ValueError(f"refusing non-loopback agent bind {self.host!r}")
         if not 0 <= self.port <= 65535:
             raise ValueError("port must be within [0, 65535]")
         if self.max_request_bytes <= 0:

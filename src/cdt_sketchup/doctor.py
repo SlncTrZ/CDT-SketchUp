@@ -22,7 +22,21 @@ except ImportError:  # pragma: no cover - direct script use
     from cdt_sketchup.contract import CONTRACT_VERSION, PROVIDER_VERSION
 
 BRIDGE_PORT = 9876
-MCP_PORT = 8765
+
+
+def _env_port(name: str, default: int) -> int:
+    """Port from env, falling back to the default on missing/invalid values."""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        port = int(raw)
+    except ValueError:
+        return default
+    return port if 1 <= port <= 65535 else default
+
+
+MCP_PORT = _env_port("CDT_SKETCHUP_MCP_PORT", 8765)
 MEASURED_SKETCHUP_VERSION = "24.0.594"
 MEASURED_RUBY_VERSION = "3.2.2"
 

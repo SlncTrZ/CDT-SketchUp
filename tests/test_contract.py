@@ -33,7 +33,7 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(PROVIDER_VERSION, "0.1.2")
         self.assertEqual(CONTRACT_VERSION, "0.31")
         self.assertEqual(COMMON_CONTRACT_VERSION, "0.1")
-        self.assertEqual(SKETCHUP_EXTENSION_VERSION, "0.1")
+        self.assertEqual(SKETCHUP_EXTENSION_VERSION, "0.1.2")
 
     def test_help_claims_only_implemented_baseline_surface(self) -> None:
         payload = build_help()

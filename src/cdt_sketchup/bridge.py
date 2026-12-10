@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import secrets
 from collections.abc import Mapping
@@ -17,6 +18,9 @@ DEFAULT_BRIDGE_HOST = "127.0.0.1"
 DEFAULT_BRIDGE_PORT = 9876
 MAX_FRAME_BYTES = 256 * 1024
 DEFAULT_TIMEOUT_SECONDS = 5.0
+
+
+logger = logging.getLogger(__name__)
 
 
 class BridgeProtocolError(RuntimeError):
@@ -141,8 +145,21 @@ class BridgeClient:
         self._timeout = timeout
         self._token_path = token_path
 
-    async def call(self, command: str, params: Mapping[str, Any] | None = None) -> Any:
-        """Call one allowlisted command through the bounded loopback bridge."""
+    async def call(
+        self,
+        command: str,
+        params: Mapping[str, Any] | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> Any:
+        """Call one allowlisted command through the bounded loopback bridge.
+
+        ``timeout`` overrides the client default for this call only; heavy
+        commands (execute_geometry) use a longer budget than the 5s default.
+        """
+        if timeout is not None and timeout <= 0:
+            raise ValueError("timeout must be positive")
+        effective_timeout = self._timeout if timeout is None else timeout
         request_id = secrets.token_hex(16)
         token = read_bridge_token(self._token_path)
         request = build_request(
@@ -158,16 +175,17 @@ class BridgeClient:
                     self._port,
                     limit=MAX_FRAME_BYTES + 1,
                 ),
-                timeout=self._timeout,
+                timeout=effective_timeout,
             )
         except (OSError, asyncio.TimeoutError) as exc:
+            logger.warning("bridge connect failed host=%s port=%s", self._host, self._port)
             raise BridgeUnavailableError("SketchUp bridge unavailable") from exc
 
         frame_out = encode_frame(request)
         try:
             writer.write(frame_out)
-            await asyncio.wait_for(writer.drain(), timeout=self._timeout)
-            frame = await asyncio.wait_for(reader.readuntil(b"\n"), timeout=self._timeout)
+            await asyncio.wait_for(writer.drain(), timeout=effective_timeout)
+            frame = await asyncio.wait_for(reader.readuntil(b"\n"), timeout=effective_timeout)
             if len(frame) > MAX_FRAME_BYTES:
                 raise BridgeResponseLostError(
                     "bridge response exceeds maximum size after request send"
@@ -193,6 +211,7 @@ class BridgeClient:
                 "bridge closed before a complete response after request send"
             ) from exc
         except asyncio.TimeoutError as exc:
+            logger.warning("bridge response timed out command=%s", command)
             raise BridgeResponseLostError(
                 "bridge response timed out after request send"
             ) from exc

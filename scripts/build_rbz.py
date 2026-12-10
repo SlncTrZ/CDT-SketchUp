@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 EXTENSION_ROOT = ROOT / "extension"
-DEFAULT_OUTPUT = ROOT / "dist" / "cdt-sketchup-bridge-0.1.0.rbz"
+DEFAULT_OUTPUT = ROOT / "dist" / "cdt-sketchup-bridge-0.1.2.rbz"
 
 
 def build(output: Path) -> Path:

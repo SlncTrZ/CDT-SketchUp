@@ -319,11 +319,11 @@ class LocalSketchUpTransport(SketchUpRuntimeTransport):
         self._closed = True
 
 
-def _require_loopback(url: str, *, allow_remote: bool = False) -> str:
+def _require_loopback(url: str) -> str:
     from urllib.parse import urlparse
 
     host = (urlparse(url).hostname or "").lower()
-    if host not in _LOOPBACK_HOSTS and not allow_remote:
+    if host not in _LOOPBACK_HOSTS:
         raise RuntimeOpRefusedError(
             f"refusing non-loopback runtime endpoint {host!r}; split-host out of scope"
         )
@@ -421,12 +421,11 @@ class RemoteSketchUpTransport(SketchUpRuntimeTransport):
         base_url: str,
         auth_token: str,
         *,
-        allow_remote: bool = False,
         default_deadline_ms: int = DEFAULT_DEADLINE_MS,
     ) -> None:
         if not str(auth_token or "").strip():
             raise ValueError("RemoteSketchUpTransport requires a non-empty auth_token")
-        self._base_url = _require_loopback(base_url, allow_remote=allow_remote)
+        self._base_url = _require_loopback(base_url)
         self._auth_token = str(auth_token)
         self._default_deadline_ms = check_deadline(default_deadline_ms)
         self._closed = False
