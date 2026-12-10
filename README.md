@@ -18,14 +18,25 @@ SketchUp 2024 `24.0.594` / Ruby `3.2.2`; see
 
 ## Quickstart / MCP Client Configuration
 
+`cdt-sketchup` is not published on PyPI, so `uvx cdt-sketchup` cannot fetch it.
+Install from a tagged source checkout first (see
+[REPRODUCIBLE_BASELINE](docs/REPRODUCIBLE_BASELINE.md)):
+
+```bash
+pip install --no-deps --no-build-isolation .
+```
+
+Then point the client at the installed `cdt-sketchup` console script (use its
+absolute path if it is not on the client's `PATH`).
+
 ### Claude Desktop (`claude_desktop_config.json`)
 
 ```json
 {
   "mcpServers": {
     "cdt-sketchup": {
-      "command": "uvx",
-      "args": ["cdt-sketchup"]
+      "command": "cdt-sketchup",
+      "args": ["--transport", "stdio"]
     }
   }
 }
@@ -37,8 +48,8 @@ SketchUp 2024 `24.0.594` / Ruby `3.2.2`; see
 {
   "mcpServers": {
     "cdt-sketchup": {
-      "command": "uvx",
-      "args": ["cdt-sketchup"]
+      "command": "cdt-sketchup",
+      "args": ["--transport", "stdio"]
     }
   }
 }
@@ -87,6 +98,8 @@ ssh truon@192.168.1.171 "bash /mnt/pc-dev/CDT/CDT-SketchUp/scripts/start_service
 *Lưu ý:* Cần đảm bảo phần mềm SketchUp 2024 đang mở trên máy trạm với extension CDT Ruby bridge đang lắng nghe tại cổng `9876`.
 
 ## Use safely
+
+Follow the tiered workflow (discover → read → strict-mutate → never compatibility) in [Tool contract](docs/TOOL_GUIDE.md#tiered-workflow).
 
 1. Call `help`, `system_status` and `system_capabilities`.
 2. Select the capability's declared safety class, units and coordinate space.

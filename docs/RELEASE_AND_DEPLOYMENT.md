@@ -12,7 +12,7 @@ A GitHub [source release](https://github.com/SlncTrZ/CDT-SketchUp/releases) does
 
 ## Managed `.227` deployment
 
-The managed service is `cdt-sketchup.service`, running an immutable wheel built from exact tag `v.0.1.1` and serving authenticated Streamable HTTP at `http://127.0.0.1:8814/mcp`. Direct Gateway-adapter acceptance discovers all 68 tools with zero normalized drift. The prior stdio owner is retired and the systemd service owns the single-owner binding lock. If the workstation agent generation changes while SketchUp is closed, the provider must remain degraded and require explicit rebind after native ping and document readback; never auto-adopt a new generation.
+The managed service is `cdt-sketchup.service`, running an immutable wheel built from exact tag `v.0.1.2` and serving authenticated Streamable HTTP at `http://127.0.0.1:8814/mcp`. Direct Gateway-adapter acceptance discovers all 68 tools with zero normalized drift. The prior stdio owner is retired and the systemd service owns the single-owner binding lock. If the workstation agent generation changes while SketchUp is closed, the provider must remain degraded and require explicit rebind after native ping and document readback; never auto-adopt a new generation.
 
 ## Upgrade and rollback
 

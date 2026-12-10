@@ -763,6 +763,7 @@ CAPABILITY_DESCRIPTORS: tuple[CapabilityDescriptor, ...] = (
         "sketchup.geometry.push_pull",
         destructive=True,
         transactional=True,
+        replacement="execute_geometry:push_pull_topology_face",
         identity="face_pid_topology_mutates",
         units="internal_inches",
         idempotence="not_idempotent",

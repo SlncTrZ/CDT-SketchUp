@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- TDQS: every served tool description now states its side effects (`Side-effects:` line) and carries `ToolAnnotations(read_only_hint=...)` from the capability registry (20 read-only / 48 mutating); no safety decisions changed — the registry values were already correct.
+- `help` and `system_capabilities` accept an optional `tool_filter` (case-insensitive substring on tool names) for discovery; the capability fingerprint still describes the full static contract.
+- Deprecated tools are now marked in their served descriptions: the 9 unmarked ones carry `Deprecated: use ...` (including `object_delete` → `delete_entity`); `push_pull_face` gains a registry replacement (`execute_geometry:push_pull_topology_face`). `create_edge`, `material_create`, `tag_create`, `selection_by_ids`, `selection_clear` have no strict replacement and are recorded for removal in 0.2.0.
+- Docs: release/operations version strings corrected to 0.1.2; README quickstart no longer uses `uvx cdt-sketchup` (package is not on PyPI) — install from source instead; Tool Guide now documents `move_entity`/`rotate_entity`/`scale_entity` and a tiered workflow, and is dated 2026-12-10.
+
 - Fix provider entrypoint silently ignoring CLI args: `server.main()` now
   parses `--transport/--host/--port` (CLI wins over env, env wins over the
   built-in default); `--transport http` is accepted as an alias for

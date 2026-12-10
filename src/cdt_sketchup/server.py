@@ -17,6 +17,7 @@ from pydantic import Field
 try:
     from mcp.server import MCPServer
     from mcp.server.transport_security import TransportSecuritySettings
+    from mcp.types import ToolAnnotations
 except ImportError as exc:
     raise RuntimeError(
         "CDT-SketchUp requires mcp==2.2.0 (MCPServer API); "
@@ -33,6 +34,7 @@ from .bridge import (
     BridgeResponseLostError,
     BridgeUnavailableError,
 )
+from .capabilities import CAPABILITY_DESCRIPTORS
 from .contract import (
     PROVIDER_NAME,
     PROVIDER_VERSION,
@@ -73,6 +75,22 @@ mcp = MCPServer(
         "CDT-SketchUp Ruby extension bridge. Capabilities fail closed."
     ),
 )
+
+
+# Registry-driven read-only annotations (TDQS P1): every served tool carries
+# ToolAnnotations(read_only_hint=<registry read_only>). capabilities.py is the
+# single source of truth; server.py only surfaces it on the served tools.
+_READ_ONLY_BY_TOOL: dict[str, bool] = {
+    descriptor.tool: descriptor.read_only for descriptor in CAPABILITY_DESCRIPTORS
+}
+
+
+def _filter_tool_names(names: list[str], tool_filter: str | None) -> list[str]:
+    """Return only the tool names containing tool_filter (case-insensitive)."""
+    if not tool_filter:
+        return list(names)
+    needle = tool_filter.lower()
+    return [name for name in names if needle in name.lower()]
 _runtime: SketchUpRuntimePort = LocalSketchUpRuntimeAdapter(BridgeClient())
 # Backward-compatible alias: existing tests/tools patch `server._bridge`.
 # Both names point at the same S1 adapter object, so the seam and the
@@ -428,37 +446,78 @@ async def _strict_relative_transform(
     )
 
 
-@mcp.tool()
-def help() -> dict[str, Any]:
-    """Return provider identity, versions, safety invariants, and callable S0 tools."""
-    return build_help()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["help"]))
+def help(
+    tool_filter: Annotated[
+        str | None,
+        Field(description="Optional case-insensitive substring filter on tool names"),
+    ] = None,
+) -> dict[str, Any]:
+    """Return provider identity, versions, safety invariants, and callable S0 tools.
+
+    Pass tool_filter to list only tools whose names contain the substring
+    (case-insensitive).
+
+    Side-effects: None — read-only; inspects state without changing the model, files, or external systems.
+    """
+    payload = build_help()
+    payload["tools"] = _filter_tool_names(payload["tools"], tool_filter)
+    return payload
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["system_status"]))
 async def system_status() -> dict[str, Any]:
-    """Probe live bridge/model readiness without mutating SketchUp."""
+    """Probe live bridge/model readiness without mutating SketchUp.
+
+    Side-effects: None — read-only; inspects state without changing the model, files, or external systems.
+    """
     probe = await _runtime.probe()
     return build_status(**probe)
 
 
-@mcp.tool()
-async def system_capabilities() -> dict[str, Any]:
-    """Return capability declarations derived from current live state."""
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["system_capabilities"]))
+async def system_capabilities(
+    tool_filter: Annotated[
+        str | None,
+        Field(description="Optional case-insensitive substring filter on tool names"),
+    ] = None,
+) -> dict[str, Any]:
+    """Return capability declarations derived from current live state.
+
+    Pass tool_filter to return only capabilities whose tool names contain the
+    substring (case-insensitive); the capability fingerprint is unchanged (it
+    describes the full static contract).
+
+    Side-effects: None — read-only; inspects state without changing the model, files, or external systems.
+    """
     probe = await _runtime.probe()
-    return build_capabilities(
+    payload = build_capabilities(
         bridge_connected=probe["bridge_connected"],
         live_model=probe["live_model"],
         runtime=probe.get("runtime"),
     )
+    if tool_filter:
+        needle = tool_filter.lower()
+        payload["capabilities"] = [
+            row for row in payload["capabilities"] if needle in row["tool"].lower()
+        ]
+        payload["preferred_tools"] = _filter_tool_names(payload["preferred_tools"], tool_filter)
+        payload["compatibility_tools"] = _filter_tool_names(
+            payload["compatibility_tools"], tool_filter
+        )
+    return payload
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["document_info"]))
 async def document_info() -> dict[str, Any]:
-    """Return information for the active SketchUp model and edit context."""
+    """Return information for the active SketchUp model and edit context.
+
+    Side-effects: None — read-only; inspects state without changing the model, files, or external systems.
+    """
     return await _call_bridge("document_info")
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["object_list"]))
 async def object_list(
     limit: Annotated[int, Field(description="Maximum number of items to return")] = 100,
     type: Annotated[
@@ -468,24 +527,30 @@ async def object_list(
         ),
     ] = None,
 ) -> dict[str, Any]:
-    """List bounded entities from the active SketchUp edit context."""
+    """List bounded entities from the active SketchUp edit context.
+
+    Side-effects: None — read-only; inspects state without changing the model, files, or external systems.
+    """
     params: dict[str, Any] = {"limit": limit}
     if type is not None:
         params["type"] = type
     return await _call_bridge("object_list", params)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["object_get"]))
 async def object_get(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
     ],
 ) -> dict[str, Any]:
-    """Get one SketchUp entity by persistent ID."""
+    """Get one SketchUp entity by persistent ID.
+
+    Side-effects: None — read-only; inspects state without changing the model, files, or external systems.
+    """
     return await _call_bridge("object_get", {"persistent_id": persistent_id})
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["execute_geometry"]))
 async def execute_geometry(
     action: Annotated[str, Field(description="Geometry action to execute")],
     params: Annotated[dict[str, Any], Field(description="Action-specific parameter dictionary")],
@@ -514,7 +579,10 @@ async def execute_geometry(
         str | None, Field(description="Client operation identifier for idempotency")
     ] = None,
 ) -> dict[str, Any]:
-    """Execute one closed action with optional caller-stable retry identity."""
+    """Execute one closed action with optional caller-stable retry identity.
+
+    Side-effects: Destructive mutation of the active SketchUp model inside one transaction (rollback verified); deleted or altered geometry is recoverable only by undo.
+    """
     unit = validate_public_unit(unit)
     coordinate_space = validate_coordinate_space(coordinate_space)
     payload: dict[str, Any] = {
@@ -539,7 +607,7 @@ async def execute_geometry(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["reconcile_operation"]))
 async def reconcile_operation(
     operation_id: Annotated[str, Field(description="Client operation identifier for idempotency")],
     before: Annotated[
@@ -551,7 +619,10 @@ async def reconcile_operation(
         Field(description="Expected post-mutation entity state for reconciliation"),
     ] = None,
 ) -> dict[str, Any]:
-    """Reconcile one caller-stable operation without retrying the mutation."""
+    """Reconcile one caller-stable operation without retrying the mutation.
+
+    Side-effects: None — read-only; inspects state without changing the model, files, or external systems.
+    """
     if not valid_mutation_id(operation_id):
         raise ValueError("operation_id must be lowercase hex32")
     payload: dict[str, Any] = {"mutation_id": operation_id}
@@ -562,7 +633,7 @@ async def reconcile_operation(
     return await _call_bridge("mutation_reconcile", payload)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["get_entity_state"]))
 async def get_entity_state(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
@@ -574,7 +645,10 @@ async def get_entity_state(
         str, Field(description="Coordinate reference frame ('world' or 'local')")
     ] = DEFAULT_COORDINATE_SPACE,
 ) -> dict[str, Any]:
-    """Return one semantic entity state in an explicit public length unit."""
+    """Return one semantic entity state in an explicit public length unit.
+
+    Side-effects: None — read-only; inspects state without changing the model, files, or external systems.
+    """
     unit = validate_public_unit(unit)
     coordinate_space = validate_coordinate_space(coordinate_space)
     return await _call_bridge(
@@ -583,7 +657,7 @@ async def get_entity_state(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["transform_entity"]))
 async def transform_entity(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
@@ -605,7 +679,10 @@ async def transform_entity(
         str | None, Field(description="Predecessor entity fingerprint guard from prior receipt")
     ] = None,
 ) -> dict[str, Any]:
-    """Set an absolute transform with optional context and entity-state preconditions."""
+    """Set an absolute transform with optional context and entity-state preconditions.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     unit = validate_public_unit(unit)
     coordinate_space = validate_coordinate_space(coordinate_space)
     payload: dict[str, Any] = {
@@ -622,7 +699,7 @@ async def transform_entity(
     return await _call_bridge("execute_geometry", payload)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["move_entity"]))
 async def move_entity(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
@@ -644,7 +721,10 @@ async def move_entity(
         str | None, Field(description="Predecessor entity fingerprint guard from prior receipt")
     ] = None,
 ) -> dict[str, Any]:
-    """Move relatively through the strict absolute-transform engine."""
+    """Move relatively through the strict absolute-transform engine.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     return await _strict_relative_transform(
         persistent_id,
         _translation_matrix(vector),
@@ -655,7 +735,7 @@ async def move_entity(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["rotate_entity"]))
 async def rotate_entity(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
@@ -681,7 +761,10 @@ async def rotate_entity(
         str | None, Field(description="Predecessor entity fingerprint guard from prior receipt")
     ] = None,
 ) -> dict[str, Any]:
-    """Rotate relatively through the strict absolute-transform engine."""
+    """Rotate relatively through the strict absolute-transform engine.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     return await _strict_relative_transform(
         persistent_id,
         _rotation_matrix(axis_origin, axis, degrees),
@@ -692,7 +775,7 @@ async def rotate_entity(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["scale_entity"]))
 async def scale_entity(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
@@ -715,7 +798,10 @@ async def scale_entity(
         str | None, Field(description="Predecessor entity fingerprint guard from prior receipt")
     ] = None,
 ) -> dict[str, Any]:
-    """Scale relatively through the strict absolute-transform engine."""
+    """Scale relatively through the strict absolute-transform engine.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
 
     def build_delta(state: dict[str, Any]) -> list[float]:
         chosen = origin if origin is not None else state.get("bounds", {}).get("center")
@@ -733,7 +819,7 @@ async def scale_entity(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["boolean_operation"]))
 async def boolean_operation(
     tool_pid: Annotated[int, Field(description="Persistent ID of the cutting tool solid entity")],
     target_pid: Annotated[
@@ -759,7 +845,10 @@ async def boolean_operation(
         str | None, Field(description="Predecessor entity fingerprint guard from prior receipt")
     ] = None,
 ) -> dict[str, Any]:
-    """Apply a strict boolean; if_match guards the target_pid semantic state."""
+    """Apply a strict boolean; if_match guards the target_pid semantic state.
+
+    Side-effects: Destructive mutation of the active SketchUp model inside one transaction (rollback verified); deleted or altered geometry is recoverable only by undo.
+    """
     unit = validate_public_unit(unit)
     coordinate_space = validate_coordinate_space(coordinate_space)
     payload: dict[str, Any] = {
@@ -780,7 +869,7 @@ async def boolean_operation(
     return await _call_bridge("execute_geometry", payload)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["delete_entity"]))
 async def delete_entity(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
@@ -799,7 +888,10 @@ async def delete_entity(
         str | None, Field(description="Predecessor entity fingerprint guard from prior receipt")
     ] = None,
 ) -> dict[str, Any]:
-    """Strictly delete one object with optional context and entity-state preconditions."""
+    """Strictly delete one object with optional context and entity-state preconditions.
+
+    Side-effects: Destructive mutation of the active SketchUp model inside one transaction (rollback verified); deleted or altered geometry is recoverable only by undo.
+    """
     unit = validate_public_unit(unit)
     coordinate_space = validate_coordinate_space(coordinate_space)
     payload: dict[str, Any] = {
@@ -816,7 +908,7 @@ async def delete_entity(
     return await _call_bridge("execute_geometry", payload)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["group_entities"]))
 async def group_entities(
     persistent_ids: Annotated[list[int], Field(description="List of persistent entity IDs (PIDs)")],
     name: Annotated[str | None, Field(description="Entity or definition name")] = None,
@@ -835,7 +927,10 @@ async def group_entities(
         Field(description="Predecessor entity fingerprint guard from prior receipt"),
     ] = None,
 ) -> dict[str, Any]:
-    """Strictly group an exact active-context PID set while preserving input identities."""
+    """Strictly group an exact active-context PID set while preserving input identities.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     unit = validate_public_unit(unit)
     coordinate_space = validate_coordinate_space(coordinate_space)
     params: dict[str, Any] = {"persistent_ids": persistent_ids}
@@ -859,7 +954,7 @@ async def group_entities(
     return await _call_bridge("execute_geometry", payload)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["create_component"]))
 async def create_component(
     persistent_ids: Annotated[list[int], Field(description="List of persistent entity IDs (PIDs)")],
     name: Annotated[str | None, Field(description="Entity or definition name")] = None,
@@ -878,7 +973,10 @@ async def create_component(
         Field(description="Predecessor entity fingerprint guard from prior receipt"),
     ] = None,
 ) -> dict[str, Any]:
-    """Strictly compose an exact active-context PID set into a new component definition."""
+    """Strictly compose an exact active-context PID set into a new component definition.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     unit = validate_public_unit(unit)
     coordinate_space = validate_coordinate_space(coordinate_space)
     params: dict[str, Any] = {"persistent_ids": persistent_ids}
@@ -902,7 +1000,7 @@ async def create_component(
     return await _call_bridge("execute_geometry", payload)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["place_instance"]))
 async def place_instance(
     definition_guid: Annotated[str, Field(description="Unique GUID of the component definition")],
     matrix: Annotated[
@@ -922,7 +1020,10 @@ async def place_instance(
         str | None, Field(description="Predecessor entity fingerprint guard from prior receipt")
     ] = None,
 ) -> dict[str, Any]:
-    """Place a new instance of a component definition at an absolute transform."""
+    """Place a new instance of a component definition at an absolute transform.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     unit = validate_public_unit(unit)
     coordinate_space = validate_coordinate_space(coordinate_space)
     payload: dict[str, Any] = {
@@ -944,7 +1045,7 @@ async def place_instance(
     return await _call_bridge("execute_geometry", payload)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["make_unique"]))
 async def make_unique(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
@@ -963,7 +1064,10 @@ async def make_unique(
         str | None, Field(description="Predecessor entity fingerprint guard from prior receipt")
     ] = None,
 ) -> dict[str, Any]:
-    """Make one component instance unique with optional context and entity-state preconditions."""
+    """Make one component instance unique with optional context and entity-state preconditions.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     unit = validate_public_unit(unit)
     coordinate_space = validate_coordinate_space(coordinate_space)
     payload: dict[str, Any] = {
@@ -980,7 +1084,7 @@ async def make_unique(
     return await _call_bridge("execute_geometry", payload)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["copy_entity"]))
 async def copy_entity(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
@@ -999,7 +1103,10 @@ async def copy_entity(
         str | None, Field(description="Predecessor entity fingerprint guard from prior receipt")
     ] = None,
 ) -> dict[str, Any]:
-    """Copy one group/component instance sharing its definition or geometry."""
+    """Copy one group/component instance sharing its definition or geometry.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     guards = await _strict_object_guards(
         persistent_id,
         unit=unit,
@@ -1023,7 +1130,7 @@ async def copy_entity(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["linear_array"]))
 async def linear_array(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
@@ -1046,7 +1153,10 @@ async def linear_array(
         str | None, Field(description="Predecessor entity fingerprint guard from prior receipt")
     ] = None,
 ) -> dict[str, Any]:
-    """Duplicate one object into a linear array of count copies in one transaction."""
+    """Duplicate one object into a linear array of count copies in one transaction.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     if len(vector) != 3:
         raise ValueError("vector must contain exactly 3 numbers")
     guards = await _strict_object_guards(
@@ -1076,7 +1186,7 @@ async def linear_array(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["radial_array"]))
 async def radial_array(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
@@ -1103,7 +1213,10 @@ async def radial_array(
         str | None, Field(description="Predecessor entity fingerprint guard from prior receipt")
     ] = None,
 ) -> dict[str, Any]:
-    """Duplicate one object into a radial array of count copies in one transaction."""
+    """Duplicate one object into a radial array of count copies in one transaction.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     if len(axis_origin) != 3 or len(axis) != 3:
         raise ValueError("axis_origin and axis must contain exactly 3 numbers")
     guards = await _strict_object_guards(
@@ -1135,7 +1248,7 @@ async def radial_array(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["mirror_entity"]))
 async def mirror_entity(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
@@ -1158,7 +1271,10 @@ async def mirror_entity(
         str | None, Field(description="Predecessor entity fingerprint guard from prior receipt")
     ] = None,
 ) -> dict[str, Any]:
-    """Mirror relatively through the strict absolute-transform engine."""
+    """Mirror relatively through the strict absolute-transform engine.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     return await _strict_relative_transform(
         persistent_id,
         _reflection_matrix(plane_point, plane_normal),
@@ -1169,7 +1285,7 @@ async def mirror_entity(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["create_polyline"]))
 async def create_polyline(
     points: Annotated[
         list[list[float]], Field(description="List of [X, Y, Z] coordinates in specified unit")
@@ -1188,7 +1304,10 @@ async def create_polyline(
         Field(description="Predecessor edit context guard from prior receipt"),
     ] = None,
 ) -> dict[str, Any]:
-    """Create a strict edge-chain polyline grouped as one object."""
+    """Create a strict edge-chain polyline grouped as one object.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     unit = validate_public_unit(unit)
     coordinate_space = validate_coordinate_space(coordinate_space)
     expect: dict[str, Any] = {"active_entity_delta": 1, "type": "Group"}
@@ -1211,7 +1330,7 @@ async def create_polyline(
     return await _call_bridge("execute_geometry", payload)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["create_rectangle"]))
 async def create_rectangle(
     origin: Annotated[
         list[float], Field(description="[X, Y, Z] origin base point in specified unit")
@@ -1230,7 +1349,10 @@ async def create_rectangle(
         Field(description="Predecessor edit context guard from prior receipt"),
     ] = None,
 ) -> dict[str, Any]:
-    """Create a strict rectangle face from origin, dimensions and plane normal."""
+    """Create a strict rectangle face from origin, dimensions and plane normal.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     unit = validate_public_unit(unit)
     coordinate_space = validate_coordinate_space(coordinate_space)
     payload: dict[str, Any] = {
@@ -1250,7 +1372,7 @@ async def create_rectangle(
     return await _call_bridge("execute_geometry", payload)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["create_circle"]))
 async def create_circle(
     center: Annotated[
         list[float], Field(description="[X, Y, Z] center point coordinate in specified unit")
@@ -1269,7 +1391,10 @@ async def create_circle(
         Field(description="Predecessor edit context guard from prior receipt"),
     ] = None,
 ) -> dict[str, Any]:
-    """Create a strict circle edge loop grouped as one object."""
+    """Create a strict circle edge loop grouped as one object.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     unit = validate_public_unit(unit)
     coordinate_space = validate_coordinate_space(coordinate_space)
     payload: dict[str, Any] = {
@@ -1284,7 +1409,7 @@ async def create_circle(
     return await _call_bridge("execute_geometry", payload)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["create_arc"]))
 async def create_arc(
     center: Annotated[
         list[float], Field(description="[X, Y, Z] center point coordinate in specified unit")
@@ -1305,7 +1430,10 @@ async def create_arc(
         Field(description="Predecessor edit context guard from prior receipt"),
     ] = None,
 ) -> dict[str, Any]:
-    """Create a strict arc edge chain grouped as one object."""
+    """Create a strict arc edge chain grouped as one object.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     unit = validate_public_unit(unit)
     coordinate_space = validate_coordinate_space(coordinate_space)
     payload: dict[str, Any] = {
@@ -1327,7 +1455,7 @@ async def create_arc(
     return await _call_bridge("execute_geometry", payload)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["create_polygon"]))
 async def create_polygon(
     center: Annotated[
         list[float], Field(description="[X, Y, Z] center point coordinate in specified unit")
@@ -1346,7 +1474,10 @@ async def create_polygon(
         Field(description="Predecessor edit context guard from prior receipt"),
     ] = None,
 ) -> dict[str, Any]:
-    """Create a strict regular-polygon face from center, normal, radius and side count."""
+    """Create a strict regular-polygon face from center, normal, radius and side count.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     unit = validate_public_unit(unit)
     coordinate_space = validate_coordinate_space(coordinate_space)
     payload: dict[str, Any] = {
@@ -1366,7 +1497,7 @@ async def create_polygon(
     return await _call_bridge("execute_geometry", payload)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["create_mesh"]))
 async def create_mesh(
     name: Annotated[str, Field(description="Entity or definition name")],
     points: Annotated[
@@ -1384,7 +1515,10 @@ async def create_mesh(
         Field(description="Predecessor edit context guard from prior receipt"),
     ] = None,
 ) -> dict[str, Any]:
-    """Create a bounded indexed polygon mesh grouped as one semantic object."""
+    """Create a bounded indexed polygon mesh grouped as one semantic object.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     unit = validate_public_unit(unit)
     coordinate_space = validate_coordinate_space(coordinate_space)
     payload: dict[str, Any] = {
@@ -1404,7 +1538,7 @@ async def create_mesh(
     return await _call_bridge("execute_geometry", payload)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["sweep_profile"]))
 async def sweep_profile(
     face_pid: Annotated[int, Field(description="Persistent ID of the profile face to sweep")],
     path_pids: Annotated[
@@ -1425,7 +1559,10 @@ async def sweep_profile(
         Field(description="Predecessor entity fingerprint guard from prior receipt"),
     ] = None,
 ) -> dict[str, Any]:
-    """Sweep an isolated profile face along a connected edge path into a manifold group."""
+    """Sweep an isolated profile face along a connected edge path into a manifold group.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     unit = validate_public_unit(unit)
     coordinate_space = validate_coordinate_space(coordinate_space)
     face_receipt = await _call_bridge(
@@ -1459,7 +1596,7 @@ async def sweep_profile(
     return await _call_bridge("execute_geometry", payload)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["measure_distance"]))
 async def measure_distance(
     first_pid: Annotated[int, Field(description="First entity persistent ID")],
     second_pid: Annotated[int, Field(description="Second entity persistent ID")],
@@ -1467,14 +1604,17 @@ async def measure_distance(
         str, Field(description="Length measurement unit ('mm', 'cm', 'm', 'in', 'ft')")
     ] = DEFAULT_PUBLIC_UNIT,
 ) -> dict[str, Any]:
-    """Measure exact manifold-solid surface clearance plus legacy center/bounds facts."""
+    """Measure exact manifold-solid surface clearance plus legacy center/bounds facts.
+
+    Side-effects: None — read-only; inspects state without changing the model, files, or external systems.
+    """
     unit = validate_public_unit(unit)
     return await _call_bridge(
         "measure_distance", {"first_pid": first_pid, "second_pid": second_pid, "unit": unit}
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["query_topology"]))
 async def query_topology(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
@@ -1483,12 +1623,15 @@ async def query_topology(
         str, Field(description="Length measurement unit ('mm', 'cm', 'm', 'in', 'ft')")
     ] = DEFAULT_PUBLIC_UNIT,
 ) -> dict[str, Any]:
-    """Return bounded connectivity and loop facts for one entity."""
+    """Return bounded connectivity and loop facts for one entity.
+
+    Side-effects: None — read-only; inspects state without changing the model, files, or external systems.
+    """
     unit = validate_public_unit(unit)
     return await _call_bridge("query_topology", {"persistent_id": persistent_id, "unit": unit})
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["query_overlap"]))
 async def query_overlap(
     first_pid: Annotated[int, Field(description="First entity persistent ID")],
     second_pid: Annotated[int, Field(description="Second entity persistent ID")],
@@ -1496,25 +1639,31 @@ async def query_overlap(
         str, Field(description="Length measurement unit ('mm', 'cm', 'm', 'in', 'ft')")
     ] = DEFAULT_PUBLIC_UNIT,
 ) -> dict[str, Any]:
-    """Report exact manifold-solid disjoint/touching/penetrating relation plus bounds facts."""
+    """Report exact manifold-solid disjoint/touching/penetrating relation plus bounds facts.
+
+    Side-effects: None — read-only; inspects state without changing the model, files, or external systems.
+    """
     unit = validate_public_unit(unit)
     return await _call_bridge(
         "query_overlap", {"first_pid": first_pid, "second_pid": second_pid, "unit": unit}
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["asset_list"]))
 async def asset_list(
     unit: Annotated[
         str, Field(description="Length measurement unit ('mm', 'cm', 'm', 'in', 'ft')")
     ] = DEFAULT_PUBLIC_UNIT,
 ) -> dict[str, Any]:
-    """List owner-curated component assets available for strict placement."""
+    """List owner-curated component assets available for strict placement.
+
+    Side-effects: None — read-only; inspects state without changing the model, files, or external systems.
+    """
     unit = validate_public_unit(unit)
     return await _call_bridge("asset_list", {"unit": unit})
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["place_asset"]))
 async def place_asset(
     asset_key: Annotated[str, Field(description="Unique library asset key identifier")],
     matrix: Annotated[
@@ -1534,7 +1683,10 @@ async def place_asset(
         dict[str, Any] | None, Field(description="Optional target edit context specification")
     ] = None,
 ) -> dict[str, Any]:
-    """Place one verified registry asset, optionally inside a bounded nested instance path."""
+    """Place one verified registry asset, optionally inside a bounded nested instance path.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     unit = validate_public_unit(unit)
     coordinate_space = validate_coordinate_space(coordinate_space)
     registry = await _call_bridge("asset_list", {"unit": unit})
@@ -1568,18 +1720,21 @@ async def place_asset(
     return await _call_bridge("execute_geometry", payload)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["texture_list"]))
 async def texture_list(
     unit: Annotated[
         str, Field(description="Length measurement unit ('mm', 'cm', 'm', 'in', 'ft')")
     ] = DEFAULT_PUBLIC_UNIT,
 ) -> dict[str, Any]:
-    """List owner-curated texture assets available for material use."""
+    """List owner-curated texture assets available for material use.
+
+    Side-effects: None — read-only; inspects state without changing the model, files, or external systems.
+    """
     unit = validate_public_unit(unit)
     return await _call_bridge("texture_list", {"unit": unit})
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["material_apply_texture"]))
 async def material_apply_texture(
     material: Annotated[str, Field(description="Material name identifier")],
     texture_key: Annotated[str, Field(description="Unique texture asset key identifier")],
@@ -1596,7 +1751,10 @@ async def material_apply_texture(
         Field(description="Predecessor edit context guard from prior receipt"),
     ] = None,
 ) -> dict[str, Any]:
-    """Apply a registry texture to a material at an explicit real-world size."""
+    """Apply a registry texture to a material at an explicit real-world size.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     unit = validate_public_unit(unit)
     coordinate_space = validate_coordinate_space(coordinate_space)
     payload: dict[str, Any] = {
@@ -1616,30 +1774,36 @@ async def material_apply_texture(
     return await _call_bridge("execute_geometry", payload)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["material_info"]))
 async def material_info(
     material: Annotated[str, Field(description="Material name identifier")],
     unit: Annotated[
         str, Field(description="Length measurement unit ('mm', 'cm', 'm', 'in', 'ft')")
     ] = DEFAULT_PUBLIC_UNIT,
 ) -> dict[str, Any]:
-    """Return one material state with texture facts by name."""
+    """Return one material state with texture facts by name.
+
+    Side-effects: None — read-only; inspects state without changing the model, files, or external systems.
+    """
     unit = validate_public_unit(unit)
     return await _call_bridge("material_info", {"material": material, "unit": unit})
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["camera_get"]))
 async def camera_get(
     unit: Annotated[
         str, Field(description="Length measurement unit ('mm', 'cm', 'm', 'in', 'ft')")
     ] = DEFAULT_PUBLIC_UNIT,
 ) -> dict[str, Any]:
-    """Return the active view camera state in an explicit length unit."""
+    """Return the active view camera state in an explicit length unit.
+
+    Side-effects: None — read-only; inspects state without changing the model, files, or external systems.
+    """
     unit = validate_public_unit(unit)
     return await _call_bridge("camera_get", {"unit": unit})
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["camera_set"]))
 async def camera_set(
     eye: Annotated[list[float], Field(description="[X, Y, Z] camera eye position coordinate")],
     target: Annotated[list[float], Field(description="[X, Y, Z] camera look-at target coordinate")],
@@ -1661,7 +1825,10 @@ async def camera_set(
         str | None, Field(description="Predecessor entity fingerprint guard from prior receipt")
     ] = None,
 ) -> dict[str, Any]:
-    """Set the active view camera with optional stale-view guards."""
+    """Set the active view camera with optional stale-view guards.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     unit = validate_public_unit(unit)
     coordinate_space = validate_coordinate_space(coordinate_space)
     if up is None or fov is None:
@@ -1686,18 +1853,21 @@ async def camera_set(
     return await _call_bridge("execute_geometry", payload)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["scene_list"]))
 async def scene_list(
     unit: Annotated[
         str, Field(description="Length measurement unit ('mm', 'cm', 'm', 'in', 'ft')")
     ] = DEFAULT_PUBLIC_UNIT,
 ) -> dict[str, Any]:
-    """List model scenes by name."""
+    """List model scenes by name.
+
+    Side-effects: None — read-only; inspects state without changing the model, files, or external systems.
+    """
     unit = validate_public_unit(unit)
     return await _call_bridge("scene_list", {"unit": unit})
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["scene_create"]))
 async def scene_create(
     name: Annotated[str, Field(description="Entity or definition name")],
     unit: Annotated[
@@ -1711,7 +1881,10 @@ async def scene_create(
         Field(description="Predecessor edit context guard from prior receipt"),
     ] = None,
 ) -> dict[str, Any]:
-    """Create one model scene with an exact name."""
+    """Create one model scene with an exact name.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     unit = validate_public_unit(unit)
     coordinate_space = validate_coordinate_space(coordinate_space)
     payload: dict[str, Any] = {
@@ -1726,38 +1899,47 @@ async def scene_create(
     return await _call_bridge("execute_geometry", payload)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["model_save"]))
 async def model_save() -> dict[str, Any]:
-    """Save the active model to its current path."""
+    """Save the active model to its current path.
+
+    Side-effects: Writes the active model to its current file on disk (external side effect); the on-disk file changes; no rollback of the written file.
+    """
     return await _call_bridge("model_save", {})
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["model_save_as"]))
 async def model_save_as(
     file: Annotated[str, Field(description="Filesystem path to model or export destination")],
     overwrite: Annotated[
         bool, Field(description="Whether to overwrite existing destination file")
     ] = False,
 ) -> dict[str, Any]:
-    """Save the active model under a rooted file name with explicit overwrite."""
+    """Save the active model under a rooted file name with explicit overwrite.
+
+    Side-effects: Writes the active model to a new file on disk (external side effect); the on-disk file changes; no rollback of the written file.
+    """
     return await _call_bridge("model_save_as", {"file": file, "overwrite": overwrite})
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["model_open"]))
 async def model_open(
     file: Annotated[str, Field(description="Filesystem path to model or export destination")],
     if_model_guid: Annotated[
         str | None, Field(description="Expected model GUID guard to prevent opening wrong model")
     ] = None,
 ) -> dict[str, Any]:
-    """Open a rooted model file, optionally guarded by the current model GUID."""
+    """Open a rooted model file, optionally guarded by the current model GUID.
+
+    Side-effects: Opens a file from disk and replaces the active model (external side effect, destructive); the previously active model is closed; no rollback.
+    """
     params: dict[str, Any] = {"file": file}
     if if_model_guid is not None:
         params["if_model_guid"] = if_model_guid
     return await _call_bridge("model_open", params)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["model_export"]))
 async def model_export(
     file: Annotated[str, Field(description="Filesystem path to model or export destination")],
     format: Annotated[
@@ -1769,7 +1951,10 @@ async def model_export(
     width: Annotated[int | None, Field(description="Width dimension in specified unit")] = None,
     height: Annotated[int | None, Field(description="Height dimension in specified unit")] = None,
 ) -> dict[str, Any]:
-    """Export the active model to a rooted file in a supported format."""
+    """Export the active model to a rooted file in a supported format.
+
+    Side-effects: Writes an export file to disk (external side effect); the model itself is unchanged; no rollback of the written file.
+    """
     params: dict[str, Any] = {"file": file, "format": format, "overwrite": overwrite}
     if width is not None:
         params["width"] = width
@@ -1778,41 +1963,53 @@ async def model_export(
     return await _call_bridge("model_export", params)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["model_list"]))
 async def model_list() -> dict[str, Any]:
-    """List saved models in the rooted models directory."""
+    """List saved models in the rooted models directory.
+
+    Side-effects: None — read-only; inspects state without changing the model, files, or external systems.
+    """
     return await _call_bridge("model_list", {})
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["artifact_seal"]))
 async def artifact_seal(
     file: Annotated[str, Field(description="Filesystem path to model or export destination")],
 ) -> dict[str, Any]:
-    """Seal one saved rooted SKP as a content-addressed accepted artifact."""
+    """Seal one saved rooted SKP as a content-addressed accepted artifact.
+
+    Side-effects: Writes a content-addressed artifact seal for a saved SKP file (external side effect); the model itself is unchanged.
+    """
     return await _call_bridge("artifact_seal", {"file": file})
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["artifact_verify"]))
 async def artifact_verify(
     file: Annotated[str, Field(description="Filesystem path to model or export destination")],
     sha256: Annotated[str, Field(description="Expected SHA-256 hash for artifact verification")],
 ) -> dict[str, Any]:
-    """Verify a rooted SKP against an accepted content-addressed artifact seal."""
+    """Verify a rooted SKP against an accepted content-addressed artifact seal.
+
+    Side-effects: None — read-only; inspects state without changing the model, files, or external systems.
+    """
     return await _call_bridge("artifact_verify", {"file": file, "sha256": sha256})
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["integrity_report"]))
 async def integrity_report(
     unit: Annotated[
         str, Field(description="Length measurement unit ('mm', 'cm', 'm', 'in', 'ft')")
     ] = DEFAULT_PUBLIC_UNIT,
 ) -> dict[str, Any]:
-    """Report generic CAD integrity facts without discipline conclusions."""
+    """Report generic CAD integrity facts without discipline conclusions.
+
+    Side-effects: None — read-only; inspects state without changing the model, files, or external systems.
+    """
     unit = validate_public_unit(unit)
     return await _call_bridge("integrity_report", {"unit": unit})
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["repair_reverse_face"]))
 async def repair_reverse_face(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
@@ -1831,7 +2028,10 @@ async def repair_reverse_face(
         str | None, Field(description="Predecessor entity fingerprint guard from prior receipt")
     ] = None,
 ) -> dict[str, Any]:
-    """Strictly reverse one face with stale-state guards."""
+    """Strictly reverse one face with stale-state guards.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     guards = await _strict_object_guards(
         persistent_id,
         unit=unit,
@@ -1857,7 +2057,7 @@ async def repair_reverse_face(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["repair_erase_degenerate"]))
 async def repair_erase_degenerate(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
@@ -1876,7 +2076,10 @@ async def repair_erase_degenerate(
         str | None, Field(description="Predecessor entity fingerprint guard from prior receipt")
     ] = None,
 ) -> dict[str, Any]:
-    """Strictly erase one degenerate edge with stale-state guards."""
+    """Strictly erase one degenerate edge with stale-state guards.
+
+    Side-effects: Destructive mutation of the active SketchUp model inside one transaction (rollback verified); deleted or altered geometry is recoverable only by undo.
+    """
     guards = await _strict_object_guards(
         persistent_id,
         unit=unit,
@@ -1902,19 +2105,22 @@ async def repair_erase_degenerate(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["definition_info"]))
 async def definition_info(
     definition_guid: Annotated[str, Field(description="Unique GUID of the component definition")],
     unit: Annotated[
         str, Field(description="Length measurement unit ('mm', 'cm', 'm', 'in', 'ft')")
     ] = DEFAULT_PUBLIC_UNIT,
 ) -> dict[str, Any]:
-    """Return one component definition state by GUID in an explicit public length unit."""
+    """Return one component definition state by GUID in an explicit public length unit.
+
+    Side-effects: None — read-only; inspects state without changing the model, files, or external systems.
+    """
     unit = validate_public_unit(unit)
     return await _call_bridge("definition_info", {"definition_guid": definition_guid, "unit": unit})
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["create_edge"]))
 async def create_edge(
     start: Annotated[
         list[float], Field(description="[X, Y, Z] start point coordinates in internal inches")
@@ -1923,26 +2129,39 @@ async def create_edge(
         list[float], Field(description="[X, Y, Z] end point coordinates in internal inches")
     ],
 ) -> dict[str, Any]:
-    """Create one edge in the active edit context using internal-inch coordinates."""
+    """Create one edge in the active edit context using internal-inch coordinates.
+
+    Deprecated: no strict replacement exists for a single raw edge; scheduled for removal in 0.2.0.
+
+    Side-effects: Creates one edge in the active model through the legacy compatibility path (internal-inch coordinates, rollback not verified); no file or external side effects.
+    """
     return await _call_bridge("create_edge", {"start": start, "end": end})
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["create_face"]))
 async def create_face(
     points: Annotated[
         list[list[float]], Field(description="List of [X, Y, Z] coordinates in specified unit")
     ],
 ) -> dict[str, Any]:
-    """Create one face in the active edit context from 3D points."""
+    """Create one face in the active edit context from 3D points.
+
+    Deprecated: use `execute_geometry` action `create_face`.
+
+    Side-effects: Creates one face in the active model through the legacy compatibility path (internal-inch coordinates, rollback not verified); no file or external side effects.
+    """
     return await _call_bridge("create_face", {"points": points})
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["create_group"]))
 async def create_group(
     persistent_ids: Annotated[list[int], Field(description="List of persistent entity IDs (PIDs)")],
     name: Annotated[str | None, Field(description="Entity or definition name")] = None,
 ) -> dict[str, Any]:
-    """Deprecated compatibility alias for strict group_entities using internal-inch units."""
+    """Deprecated compatibility alias for strict group_entities using internal-inch units.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     params: dict[str, Any] = {"persistent_ids": persistent_ids}
     if name is not None:
         params["name"] = name
@@ -1962,37 +2181,52 @@ async def create_group(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["selection_by_ids"]))
 async def selection_by_ids(
     persistent_ids: Annotated[list[int], Field(description="List of persistent entity IDs (PIDs)")],
     replace: Annotated[
         bool, Field(description="Whether to replace existing selection (True) or add to it (False)")
     ] = True,
 ) -> dict[str, Any]:
-    """Select bounded active-context entities by persistent ID."""
+    """Select bounded active-context entities by persistent ID.
+
+    Deprecated: no replacement; strict tools address entities by persistent ID and do not need a selection. Scheduled for removal in 0.2.0.
+
+    Side-effects: Mutates SketchUp selection state only (legacy compatibility path); the model geometry is unchanged.
+    """
     return await _call_bridge(
         "selection_by_ids",
         {"persistent_ids": persistent_ids, "replace": replace},
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["selection_clear"]))
 async def selection_clear() -> dict[str, Any]:
-    """Clear the active SketchUp selection."""
+    """Clear the active SketchUp selection.
+
+    Deprecated: no replacement; strict tools address entities by persistent ID and do not need a selection. Scheduled for removal in 0.2.0.
+
+    Side-effects: Mutates SketchUp selection state only (legacy compatibility path); the model geometry is unchanged.
+    """
     return await _call_bridge("selection_clear")
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["object_delete"]))
 async def object_delete(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
     ],
 ) -> dict[str, Any]:
-    """Delete one entity from the active edit context."""
+    """Delete one entity from the active edit context.
+
+    Deprecated: use `delete_entity`.
+
+    Side-effects: Destructive mutation of the active SketchUp model through the legacy compatibility path (rollback not verified); deleted or altered geometry is recoverable only by undo.
+    """
     return await _call_bridge("object_delete", {"persistent_id": persistent_id})
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["object_move"]))
 async def object_move(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
@@ -2001,7 +2235,10 @@ async def object_move(
         list[float], Field(description="[X, Y, Z] translation offset vector in specified unit")
     ],
 ) -> dict[str, Any]:
-    """Deprecated alias for strict move_entity using internal inches."""
+    """Deprecated alias for strict move_entity using internal inches.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     return await _strict_relative_transform(
         persistent_id,
         _translation_matrix(vector),
@@ -2012,7 +2249,7 @@ async def object_move(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["object_rotate"]))
 async def object_rotate(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
@@ -2025,7 +2262,10 @@ async def object_rotate(
     ],
     degrees: Annotated[float, Field(description="Rotation angle in degrees")],
 ) -> dict[str, Any]:
-    """Deprecated alias for strict rotate_entity using internal inches."""
+    """Deprecated alias for strict rotate_entity using internal inches.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     return await _strict_relative_transform(
         persistent_id,
         _rotation_matrix(axis_origin, axis, degrees),
@@ -2036,7 +2276,7 @@ async def object_rotate(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["object_scale"]))
 async def object_scale(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
@@ -2046,7 +2286,10 @@ async def object_scale(
         list[float] | None, Field(description="[X, Y, Z] origin base point in specified unit")
     ] = None,
 ) -> dict[str, Any]:
-    """Deprecated alias for strict scale_entity using internal inches."""
+    """Deprecated alias for strict scale_entity using internal inches.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
 
     def build_delta(state: dict[str, Any]) -> list[float]:
         chosen = origin if origin is not None else state.get("bounds", {}).get("center")
@@ -2064,21 +2307,26 @@ async def object_scale(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["push_pull_face"]))
 async def push_pull_face(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
     ],
     distance: Annotated[float, Field(description="Push/pull extrusion distance in specified unit")],
 ) -> dict[str, Any]:
-    """Push/pull one active-context face by an internal-inch distance."""
+    """Push/pull one active-context face by an internal-inch distance.
+
+    Deprecated: use `execute_geometry` action `push_pull_topology_face` (strict; obtain `topology_closure_fingerprint` from `query_topology` first).
+
+    Side-effects: Destructive mutation of the active SketchUp model through the legacy compatibility path (rollback not verified); deleted or altered geometry is recoverable only by undo.
+    """
     return await _call_bridge(
         "push_pull_face",
         {"persistent_id": persistent_id, "distance": distance},
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["component_create_box"]))
 async def component_create_box(
     name: Annotated[str, Field(description="Entity or definition name")],
     dimensions: Annotated[
@@ -2088,7 +2336,12 @@ async def component_create_box(
         list[float] | None, Field(description="[X, Y, Z] origin base point in specified unit")
     ] = None,
 ) -> dict[str, Any]:
-    """Create a box component definition and one instance in the active context."""
+    """Create a box component definition and one instance in the active context.
+
+    Deprecated: use `execute_geometry` action `create_box`.
+
+    Side-effects: Creates a box component definition and one instance in the active model through the legacy compatibility path (rollback not verified); no file or external side effects.
+    """
     return await _call_bridge(
         "component_create_box",
         {
@@ -2099,15 +2352,20 @@ async def component_create_box(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["tag_create"]))
 async def tag_create(
     name: Annotated[str, Field(description="Entity or definition name")],
 ) -> dict[str, Any]:
-    """Create or return one SketchUp tag by name."""
+    """Create or return one SketchUp tag by name.
+
+    Deprecated: no replacement; strict tools assign existing tags only. Scheduled for removal in 0.2.0.
+
+    Side-effects: Creates (or returns) a SketchUp tag in the active model through the legacy compatibility path (rollback not verified); no file or external side effects.
+    """
     return await _call_bridge("tag_create", {"name": name})
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["tag_assign"]))
 async def tag_assign(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
@@ -2127,7 +2385,10 @@ async def tag_assign(
         str | None, Field(description="Predecessor entity fingerprint guard from prior receipt")
     ] = None,
 ) -> dict[str, Any]:
-    """Strictly assign one object to an existing tag with stale-write guards."""
+    """Strictly assign one object to an existing tag with stale-write guards.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     guards = await _strict_object_guards(
         persistent_id,
         unit=unit,
@@ -2152,21 +2413,26 @@ async def tag_assign(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["material_create"]))
 async def material_create(
     name: Annotated[str, Field(description="Entity or definition name")],
     color: Annotated[
         list[int] | None, Field(description="RGB color values [0-255, 0-255, 0-255]")
     ] = None,
 ) -> dict[str, Any]:
-    """Create or update one SketchUp material with an optional RGB color."""
+    """Create or update one SketchUp material with an optional RGB color.
+
+    Deprecated: no replacement; strict tools assign existing materials only. Scheduled for removal in 0.2.0.
+
+    Side-effects: Creates or updates a SketchUp material in the active model through the legacy compatibility path (rollback not verified); no file or external side effects.
+    """
     params: dict[str, Any] = {"name": name}
     if color is not None:
         params["color"] = color
     return await _call_bridge("material_create", params)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=_READ_ONLY_BY_TOOL["material_assign"]))
 async def material_assign(
     persistent_id: Annotated[
         int, Field(description="Persistent ID (PID) of the entity in the active SketchUp model")
@@ -2189,7 +2455,10 @@ async def material_assign(
         str | None, Field(description="Predecessor entity fingerprint guard from prior receipt")
     ] = None,
 ) -> dict[str, Any]:
-    """Strictly assign an existing material; faces support front/back/both side semantics."""
+    """Strictly assign an existing material; faces support front/back/both side semantics.
+
+    Side-effects: Mutates the active SketchUp model inside one transaction (rollback verified); no file or external side effects.
+    """
     guards = await _strict_object_guards(
         persistent_id,
         unit=unit,

@@ -1,12 +1,22 @@
 # CDT-SketchUp Tool Guide
 
-> Status: source contract 0.31 · broad native baseline through contract 0.28 plus live-accepted 0.30 recovery additions and bounded nested-topology correction on SketchUp 2024 `24.0.594` / Ruby `3.2.2` · 68 public MCP tools · Updated: 2026-09-19
+> Status: source contract 0.31 · broad native baseline through contract 0.28 plus live-accepted 0.30 recovery additions and bounded nested-topology correction on SketchUp 2024 `24.0.594` / Ruby `3.2.2` · 68 public MCP tools · Updated: 2026-12-10
 
 ## Runtime model
 
 The Python MCP provider is separate from SketchUp. Live tools call a loopback Ruby extension bridge; the extension executes SketchUp API work from a repeating `UI.start_timer` callback on SketchUp's main thread.
 
 Provider status and capability tools remain callable if SketchUp is absent. They report degraded/unsupported live state rather than pretending headless support.
+
+
+## Tiered workflow
+
+Work in tiers, narrowest first. Each tier only uses the tiers above it for discovery and reads.
+
+- **Tier 0 — Discover:** call `help` and `system_capabilities` first. Both accept an optional `tool_filter` (case-insensitive substring on tool names, e.g. `tool_filter="model"`) to narrow the catalog; `system_capabilities` also reports every tool's `safety_class`, `read_only`, `destructive`, `transactional`, `rollback_verified`, `deprecated`, and `replacement`. The capability fingerprint still describes the full static contract.
+- **Tier 1 — Read:** the 20 read-only query tools (`read_only=true` in `system_capabilities`): inspect the model, entities, materials, scenes, and integrity before mutating anything.
+- **Tier 2 — Strict mutation:** the 30 preferred strict tools plus the 5 file-effect tools (`model_save`, `model_save_as`, `model_open`, `model_export`, `artifact_seal`). Mutate only through the strict semantic loop (`execute_geometry` and the strict tools), bind retries with `if_context`/`if_match` from the prior receipt, and verify with a read-back.
+- **Tier 3 — Compatibility (avoid):** the 13 deprecated tools remain callable in 0.1.x and are scheduled for removal in 0.2.0. New integrations must use their replacements (see each tool's `Deprecated:` note); the five with no replacement (`create_edge`, `material_create`, `tag_create`, `selection_by_ids`, `selection_clear`) have no strict equivalent.
 
 ## System and query tools
 
@@ -193,6 +203,11 @@ If execution or validation fails, the bridge attempts `abort_operation`/compensa
 ### `transform_entity(persistent_id, matrix)`
 
 Strict generic CAD transform. Targets only an active-context Group or ComponentInstance by persistent ID and **sets** an absolute SketchUp 4x4 transformation instead of multiplying a relative transform. `matrix` must contain exactly 16 finite affine values and must be invertible. The semantic loop requires `active_entity_delta=0`, validates the exact requested transformation, and additionally proves PID, identity fingerprint, and definition-geometry fingerprint remain unchanged before commit. Repeating the same absolute matrix is therefore intended to be idempotent.
+
+
+### `move_entity(persistent_id, vector, unit?, coordinate_space?)` / `rotate_entity(persistent_id, axis_origin, axis, degrees, unit?, coordinate_space?)` / `scale_entity(persistent_id, factors, origin?, unit?, coordinate_space?)`
+
+Relative transforms through the strict absolute-transform engine: each tool composes the requested relative change with the entity's current transform and applies the resulting absolute transform under the same `if_context`/`if_match` guards, receipt, and fingerprint-verified rollback as `transform_entity`. `vector` is an `[x, y, z]` offset in the requested `unit`; `degrees` is the rotation angle; `factors` are three finite non-zero scale multipliers, with `origin` defaulting to the object's bounds center. Relative calls are guarded, not idempotent: repeating the same call applies the change again, so bind retries with `if_match` from the prior receipt.
 
 ### `boolean_operation(tool_pid, target_pid, operation_type)`
 
@@ -439,11 +454,11 @@ See [Architecture](ARCHITECTURE.md) for the public semantic-loop model.
 
 ### `create_edge(start, end)`
 
-Creates one active-context edge. Points are finite `[x,y,z]` in SketchUp internal inches; coincident endpoints are refused.
+Creates one active-context edge. Points are finite `[x,y,z]` in SketchUp internal inches; coincident endpoints are refused. Deprecated: no strict replacement; scheduled for removal in 0.2.0.
 
 ### `create_face(points)`
 
-Creates one face from 3..512 finite 3D points. SketchUp remains geometry authority; invalid face construction aborts the operation.
+Creates one face from 3..512 finite 3D points. SketchUp remains geometry authority; invalid face construction aborts the operation. Deprecated: use `execute_geometry` action `create_face`.
 
 ### `create_group(persistent_ids, name?)`
 
@@ -453,49 +468,49 @@ Deprecated compatibility alias for strict `group_entities`. It routes through th
 
 ### `selection_by_ids(persistent_ids, replace=true)`
 
-Selects 1..500 entities by persistent ID. Every requested entity must belong to the active edit context. `replace=false` extends the existing selection.
+Selects 1..500 entities by persistent ID. Every requested entity must belong to the active edit context. `replace=false` extends the existing selection. Deprecated: no replacement; strict tools address entities by persistent ID and do not need a selection. Scheduled for removal in 0.2.0.
 
 ### `selection_clear()`
 
-Clears the SketchUp selection without changing model geometry.
+Clears the SketchUp selection without changing model geometry. Deprecated: no replacement; strict tools address entities by persistent ID and do not need a selection. Scheduled for removal in 0.2.0.
 
 ### `object_delete(persistent_id)`
 
-Deletes one active-context entity inside an undo operation.
+Deletes one active-context entity inside an undo operation. Deprecated: use `delete_entity`.
 
 ### `object_move(persistent_id, vector)`
 
-Moves a group/component instance by `[dx,dy,dz]` in internal inches.
+Moves a group/component instance by `[dx,dy,dz]` in internal inches. Deprecated: use `move_entity`.
 
 ### `object_rotate(persistent_id, axis_origin, axis, degrees)`
 
-Rotates a group/component instance around an explicit non-zero axis.
+Rotates a group/component instance around an explicit non-zero axis. Deprecated: use `rotate_entity`.
 
 ### `object_scale(persistent_id, factors, origin?)`
 
-Scales a group/component instance. Factors are three finite non-zero values; omitted origin uses the object's bounds center.
+Scales a group/component instance. Factors are three finite non-zero values; omitted origin uses the object's bounds center. Deprecated: use `scale_entity`.
 
 ## S1 SketchUp-native tools
 
 ### `push_pull_face(persistent_id, distance)`
 
-Push/pulls one active-context face by a finite non-zero internal-inch distance.
+Push/pulls one active-context face by a finite non-zero internal-inch distance. Deprecated: use `execute_geometry` action `push_pull_topology_face` (strict; obtain `topology_closure_fingerprint` from `query_topology` first).
 
 ### `component_create_box(name, dimensions, origin?)`
 
-Creates a new named component definition containing a rectangular solid and places one instance in the active edit context. Dimensions must be three positive values; duplicate definition names are refused. `origin` is the lower bounding-box corner.
+Creates a new named component definition containing a rectangular solid and places one instance in the active edit context. Dimensions must be three positive values; duplicate definition names are refused. `origin` is the lower bounding-box corner. Deprecated: use `execute_geometry` action `create_box`.
 
 ### `tag_create(name)`
 
-Creates a SketchUp tag (Ruby API `Layer`) or returns the existing tag of the same name.
+Creates a SketchUp tag (Ruby API `Layer`) or returns the existing tag of the same name. Deprecated: no replacement; strict tools assign existing tags only. Scheduled for removal in 0.2.0.
 
 ### `tag_assign(persistent_id, tag)`
 
-Strict tag assignment for one unlocked active-context `Group` or `ComponentInstance`. Raw edges/faces are rejected before `AI_Step` as generic SketchUp modeling hygiene, and unknown tags fail as `tag_not_found` before any mutation. The assignment keeps the same PID and provably preserves geometry and transform fingerprints; only the tag changes. `expect` must pin `active_entity_delta = 0` and the applied `tag`. `tag_create` remains the idempotent compatibility path for ensuring a tag exists.
+Strict tag assignment for one unlocked active-context `Group` or `ComponentInstance`. Raw edges/faces are rejected before `AI_Step` as generic SketchUp modeling hygiene, and unknown tags fail as `tag_not_found` before any mutation. The assignment keeps the same PID and provably preserves geometry and transform fingerprints; only the tag changes. `expect` must pin `active_entity_delta = 0` and the applied `tag`. `tag_create` remains the idempotent compatibility path for ensuring a tag exists. (deprecated; no replacement — scheduled for removal in 0.2.0).
 
 ### `material_create(name, color?)`
 
-Creates or updates a material. Optional color is integer RGB `[r,g,b]`, each channel 0..255.
+Creates or updates a material. Optional color is integer RGB `[r,g,b]`, each channel 0..255. Deprecated: no replacement; strict tools assign existing materials only. Scheduled for removal in 0.2.0.
 
 ### `material_assign(persistent_id, material, side="both")`
 
