@@ -23,6 +23,7 @@ require_relative "kernel/expectations"
 require_relative "kernel/receipts"
 require_relative "kernel/mutation_journal"
 require_relative "bridge/server"
+require_relative "bridge/app_observer"
 require_relative "bridge/protocol"
 require_relative "bridge/auth"
 require_relative "bridge/client_state"
@@ -45,12 +46,22 @@ require_relative "queries/recovery"
 
   unless file_loaded?(__FILE__)
     @bridge_server = BridgeServer.new
+    # Keep the observer referenced so it is not garbage-collected; it
+    # restarts the bridge whenever a model is opened or activated.
+    @app_observer = BridgeAppObserver.new(@bridge_server)
+    Sketchup.add_observer(@app_observer)
 
     menu = UI.menu("Extensions").add_submenu("CDT-SketchUp")
     menu.add_item("Start Bridge") { @bridge_server.start }
     menu.add_item("Stop Bridge") { @bridge_server.stop }
     menu.add_item("Bridge Status") do
-      UI.messagebox(@bridge_server.running? ? "CDT-SketchUp bridge is running." : "CDT-SketchUp bridge is stopped.")
+      status = @bridge_server.bridge_status
+      message = case status
+                when :running then "CDT-SketchUp bridge is running."
+                when :retrying then "CDT-SketchUp bridge is retrying to start."
+                else "CDT-SketchUp bridge is stopped."
+                end
+      UI.messagebox(message)
     end
 
     @bridge_server.start

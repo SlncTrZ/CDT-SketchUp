@@ -159,6 +159,33 @@ module CDTSketchUp
 
     def log(message)
       puts("[CDT-SketchUp] #{message}") if DEBUG_MODE
+      append_log_file(message)
+    rescue StandardError
+      nil
+    end
+
+    # Persistent bridge log: %LOCALAPPDATA%/CDT-SketchUp/bridge.log on
+    # Windows, ~/.cdt-sketchup/bridge.log elsewhere; overridable via
+    # CDT_SKETCHUP_BRIDGE_LOG_FILE. Never raises: logging must not break
+    # the bridge.
+    def append_log_file(message)
+      path = bridge_log_path
+      FileUtils.mkdir_p(File.dirname(path))
+      File.open(path, "a") do |file|
+        file.puts("#{Time.now.strftime("%Y-%m-%dT%H:%M:%S%z")} [CDT-SketchUp] #{message}")
+      end
+    end
+
+    def bridge_log_path
+      configured = ENV["CDT_SKETCHUP_BRIDGE_LOG_FILE"]
+      return File.expand_path(configured) if configured && !configured.strip.empty?
+
+      local_app_data = ENV["LOCALAPPDATA"]
+      if local_app_data && !local_app_data.strip.empty?
+        return File.join(local_app_data, "CDT-SketchUp", "bridge.log")
+      end
+
+      File.join(Dir.home, ".cdt-sketchup", "bridge.log")
     end
   end
 end

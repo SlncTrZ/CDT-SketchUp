@@ -14,6 +14,8 @@ module CDTSketchUp
   MAX_ACCEPTS_PER_TICK = 4
   CLIENT_IDLE_SECONDS = 5.0
   POLL_SECONDS = 0.05
+  RETRY_BASE_SECONDS = 1.0
+  RETRY_MAX_SECONDS = 30.0
 
     def initialize(port: DEFAULT_PORT)
       @port = Integer(port)
@@ -25,10 +27,32 @@ module CDTSketchUp
       @token = nil
       @process_session_id = SecureRandom.hex(16)
       @mutation_journal = {}
+      @retry_timer_id = nil
+      @retry_attempts = 0
     end
 
     def running?
       !@server.nil?
+    end
+
+    def retrying?
+      !@retry_timer_id.nil?
+    end
+
+    def bridge_status
+      return :running if running?
+      return :retrying if retrying?
+
+      :stopped
+    end
+
+    # Start the bridge unless it is already running or a retry is pending.
+    # Called by the AppObserver when a model opens or is activated.
+    def ensure_running
+      return true if running?
+      return false if retrying?
+
+      start
     end
 
     def start
@@ -38,15 +62,34 @@ module CDTSketchUp
       @server = TCPServer.new(LOOPBACK, @port)
       @server.listen(MAX_CLIENTS)
       @timer_id = UI.start_timer(POLL_SECONDS, true) { tick }
-      log("bridge listening on #{LOOPBACK}:#{@port}")
+      recovered_attempts = @retry_attempts
+      @retry_attempts = 0
+      UI.stop_timer(@retry_timer_id) if @retry_timer_id
+      @retry_timer_id = nil
+      if recovered_attempts.positive?
+        log("bridge listening on #{LOOPBACK}:#{@port} (recovered after #{recovered_attempts} #{recovered_attempts == 1 ? "retry" : "retries"})")
+      else
+        log("bridge listening on #{LOOPBACK}:#{@port}")
+      end
       true
     rescue StandardError => error
       log("bridge start failed: #{error.class}: #{error.message}")
-      stop
+      teardown
+      schedule_retry
       false
     end
 
     def stop
+      cancel_retry
+      teardown
+      true
+    end
+
+    private
+
+    # Close the tick timer, clients and listener without touching retry
+    # state; used by the start-failure path so a pending retry survives.
+    def teardown
       UI.stop_timer(@timer_id) if @timer_id
       @timer_id = nil
 
@@ -60,10 +103,30 @@ module CDTSketchUp
       ensure
         @server = nil
       end
-      true
     end
 
-    private
+    def cancel_retry
+      UI.stop_timer(@retry_timer_id) if @retry_timer_id
+      @retry_timer_id = nil
+      @retry_attempts = 0
+    end
+
+    # Schedule another start attempt with exponential backoff (1s, 2s, 4s,
+    # ... capped at RETRY_MAX_SECONDS). Never stacks a second retry timer.
+    def schedule_retry
+      return if @retry_timer_id
+
+      @retry_attempts += 1
+      delay = [RETRY_BASE_SECONDS * (2**(@retry_attempts - 1)), RETRY_MAX_SECONDS].min
+      @retry_timer_id = UI.start_timer(delay, false) { retry_timer_fired }
+      log("bridge start failed; retrying in #{delay}s (attempt #{@retry_attempts}, backoff capped at #{RETRY_MAX_SECONDS}s)")
+    end
+
+    def retry_timer_fired
+      @retry_timer_id = nil
+      log("bridge retry attempt #{@retry_attempts}: restarting bridge")
+      start
+    end
 
     def tick
       return unless @server
